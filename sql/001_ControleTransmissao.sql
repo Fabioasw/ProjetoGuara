@@ -2,7 +2,7 @@
 SET XACT_ABORT ON;
 BEGIN TRANSACTION;
 
-CREATE TABLE dbo.GuaraNfseTransmissao (
+CREATE TABLE dbo.ZDEVNFSETRANSMISSAO (
     CodColigada int NOT NULL,
     IdMov int NOT NULL,
     CodFilial int NOT NULL,
@@ -25,12 +25,12 @@ CREATE TABLE dbo.GuaraNfseTransmissao (
     CONSTRAINT CK_GuaraNfse_Xml CHECK (InicioEnvioUtc IS NULL OR XmlEnvio IS NOT NULL)
 );
 
-CREATE TABLE dbo.GuaraNfseRetorno (
-    Id bigint IDENTITY NOT NULL CONSTRAINT PK_GuaraNfseRetorno PRIMARY KEY,
+CREATE TABLE dbo.ZDEVNFSERETORNO (
+    Id bigint IDENTITY NOT NULL CONSTRAINT PK_ZDEVNFSERETORNO PRIMARY KEY,
     CodColigada int NOT NULL,
     IdMov int NOT NULL,
     Reserva uniqueidentifier NOT NULL,
-    RecebidoUtc datetime2(3) NOT NULL CONSTRAINT DF_GuaraNfseRetorno_Utc DEFAULT (SYSUTCDATETIME()),
+    RecebidoUtc datetime2(3) NOT NULL CONSTRAINT DF_ZDEVNFSERETORNO_Utc DEFAULT (SYSUTCDATETIME()),
     Origem nvarchar(20) NOT NULL,
     Tipo tinyint NOT NULL,
     StatusHttp int NULL,
@@ -39,10 +39,10 @@ CREATE TABLE dbo.GuaraNfseRetorno (
     Numero nvarchar(60) NULL,
     CodigoVerificacao nvarchar(100) NULL,
     Protocolo nvarchar(100) NULL,
-    CONSTRAINT FK_GuaraNfseRetorno_Transmissao FOREIGN KEY (CodColigada, IdMov)
-        REFERENCES dbo.GuaraNfseTransmissao (CodColigada, IdMov)
+    CONSTRAINT FK_ZDEVNFSERETORNO_Transmissao FOREIGN KEY (CodColigada, IdMov)
+        REFERENCES dbo.ZDEVNFSETRANSMISSAO (CodColigada, IdMov)
 );
 
-CREATE INDEX IX_GuaraNfseRetorno_Movimento ON dbo.GuaraNfseRetorno(CodColigada, IdMov, Id);
+CREATE INDEX IX_ZDEVNFSERETORNO_Movimento ON dbo.ZDEVNFSERETORNO(CodColigada, IdMov, Id);
 
 COMMIT TRANSACTION;

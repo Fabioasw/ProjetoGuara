@@ -1,5 +1,6 @@
 using RM.Lib;
 using RM.Lib.WinForms;
+using RM.Cst.NfseGuarapuava.Intf;
 
 namespace RM.Cst.NfseGuarapuava.Form
 {
@@ -9,7 +10,7 @@ namespace RM.Cst.NfseGuarapuava.Form
     {
         public CstNfseTransmitirAction()
         {
-            ServerName = "CstNfseTransmitirProcData";
+            ServerName = CstNfseTransmitirParams.NomeProcesso;
             FormName = "CstNfseTransmitirForm";
             ShowParamsForm = true;
             NeedPrimaryKey = false;

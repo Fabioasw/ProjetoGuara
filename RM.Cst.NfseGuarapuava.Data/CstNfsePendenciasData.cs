@@ -46,6 +46,9 @@ namespace RM.Cst.NfseGuarapuava.Data
             GarantirEsquema(dataSet);
             var tabela = dataSet.Tables[PendenciasNfse.Tabela];
             tabela.Clear();
+            if (!PerfisDisponiveis())
+                return;
+
             var temControle = ControleDisponivel();
             var situacaoControle = temControle ? @"
                     WHEN t.SituacaoFiscal = 4 THEN N'Autorizada · conector'
@@ -55,10 +58,10 @@ namespace RM.Cst.NfseGuarapuava.Data
                     WHEN t.SituacaoFiscal = 6 THEN N'Verificação fiscal pendente'
                     WHEN t.SituacaoFiscal = 1 THEN N'Transmissão reservada'" : string.Empty;
             var vinculoControle = temControle
-                ? "LEFT JOIN dbo.GuaraNfseTransmissao t ON t.CodColigada=m.CODCOLIGADA AND t.IdMov=m.IDMOV"
+                ? "LEFT JOIN dbo.ZDEVNFSETRANSMISSAO t ON t.CodColigada=m.CODCOLIGADA AND t.IdMov=m.IDMOV"
                 : string.Empty;
             var movimentos = DBS.QuerySelect("TMOV", $@"
-SELECT TOP ({PendenciasNfse.LimiteDaFila}) CONVERT(int,m.CODCOLIGADA) AS CodColigada,m.IDMOV AS IdMov,
+SELECT CONVERT(int,m.CODCOLIGADA) AS CodColigada,m.IDMOV AS IdMov,
        CONVERT(int,m.CODFILIAL) AS CodFilial,m.CODTMV AS CodTmv,
        m.DATAMOVIMENTO AS DataMovimento,m.NUMEROMOV AS NumeroMovimento,
        c.NOME AS Tomador,m.VALORLIQUIDO AS ValorLiquido,
@@ -71,11 +74,11 @@ SELECT TOP ({PendenciasNfse.LimiteDaFila}) CONVERT(int,m.CODCOLIGADA) AS CodColi
             WHEN n.IDMOV IS NOT NULL THEN N'Registrada no RM'
             ELSE N'Sem registro fiscal no RM' END AS Situacao
 FROM dbo.TMOV m
+JOIN dbo.ZDEVNFSECONFIGTESTE p ON p.CodColigada=m.CODCOLIGADA AND p.CodFilial=m.CODFILIAL AND p.IdMov=m.IDMOV
 LEFT JOIN dbo.FCFO c ON c.CODCOLIGADA=m.CODCOLCFO AND c.CODCFO=m.CODCFO
 LEFT JOIN dbo.TNFEMUNICIPAL n ON n.CODCOLIGADA=m.CODCOLIGADA AND n.IDMOV=m.IDMOV
 {vinculoControle}
-WHERE m.CODCOLIGADA=:1 AND m.CODFILIAL=:2 AND m.CODTMV=:3 AND m.DATAMOVIMENTO>=:4
-ORDER BY m.DATAMOVIMENTO DESC,m.IDMOV DESC;",
+WHERE m.CODCOLIGADA=:1 AND m.CODFILIAL=:2 AND m.CODTMV=:3 AND m.DATAMOVIMENTO>=:4 AND p.Ativa=1;",
                 principal.CodColigada.Value, principal.CodFilial.Value,
                 Movimento2203.CodigoTipo, Movimento2203.InicioRecorte);
 
@@ -97,7 +100,8 @@ ORDER BY m.DATAMOVIMENTO DESC,m.IDMOV DESC;",
             var principal = ObterPrincipal();
             if (primaryKey == null || primaryKey.Length != 2 ||
                 !int.TryParse(Convert.ToString(primaryKey[0]), out var coligada) || coligada != principal.CodColigada ||
-                !int.TryParse(Convert.ToString(primaryKey[1]), out var idMov) || idMov <= 0)
+                !int.TryParse(Convert.ToString(primaryKey[1]), out var idMov) || idMov <= 0 ||
+                !PerfilAtivo(coligada, principal.CodFilial.Value, idMov))
                 throw new InvalidOperationException("Seleção de movimento inválida para a sessão atual.");
 
             GarantirEsquema(dataSet);
@@ -153,10 +157,27 @@ ORDER BY m.DATAMOVIMENTO DESC,m.IDMOV DESC;",
             return principal;
         }
 
+        private bool PerfisDisponiveis()
+        {
+            var tabela = DBS.QuerySelect("ZDEVNFSECONFIGTESTE",
+                "SELECT COALESCE(OBJECT_ID(N'dbo.ZDEVNFSECONFIGTESTE', N'U'), 0) AS IdTabela");
+            return tabela?.Rows.Count == 1 && Convert.ToInt32(tabela.Rows[0]["IdTabela"]) != 0;
+        }
+
+        private bool PerfilAtivo(int coligada, int filial, int idMov)
+        {
+            if (!PerfisDisponiveis())
+                return false;
+            var perfil = DBS.QuerySelect("ZDEVNFSECONFIGTESTE", @"
+SELECT IdMov FROM dbo.ZDEVNFSECONFIGTESTE
+WHERE CodColigada=:1 AND CodFilial=:2 AND IdMov=:3 AND Ativa=1;", coligada, filial, idMov);
+            return perfil?.Rows.Count == 1;
+        }
+
         private bool ControleDisponivel()
         {
             var controle = DBS.QuerySelect("GuaraNfseControle",
-                "SELECT COALESCE(OBJECT_ID(N'dbo.GuaraNfseTransmissao', N'U'), 0) AS IdControle");
+                "SELECT COALESCE(OBJECT_ID(N'dbo.ZDEVNFSETRANSMISSAO', N'U'), 0) AS IdControle");
             return controle?.Rows.Count == 1 && Convert.ToInt32(controle.Rows[0]["IdControle"]) != 0;
         }
 
@@ -165,9 +186,9 @@ ORDER BY m.DATAMOVIMENTO DESC,m.IDMOV DESC;",
             if (!ControleDisponivel())
                 return null;
 
-            var registro = DBS.QuerySelect("GuaraNfseTransmissao", @"
+            var registro = DBS.QuerySelect("ZDEVNFSETRANSMISSAO", @"
 SELECT CASE WHEN DATALENGTH(XmlEnvio) <= 8388608 THEN XmlEnvio END AS XmlEnvio
-FROM dbo.GuaraNfseTransmissao
+FROM dbo.ZDEVNFSETRANSMISSAO
 WHERE CodColigada=:1 AND IdMov=:2 AND CodFilial=:3;",
                 chave.CodColigada, chave.IdMov, filial);
             return registro?.Rows.Count == 1 ? registro.Rows[0]["XmlEnvio"] as byte[] : null;

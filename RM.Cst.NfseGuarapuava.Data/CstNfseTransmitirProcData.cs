@@ -1,5 +1,6 @@
 using System;
 using System.Configuration;
+using System.IO;
 using RM.Cst.NfseGuarapuava.Intf;
 using RM.Lib;
 using RM.Lib.Server;
@@ -22,9 +23,31 @@ namespace RM.Cst.NfseGuarapuava.Data
         {
             var parametros = (CstNfseTransmitirParams)parameters;
             var chave = new MovimentoKey(parametros.CodColigadaMovimento, parametros.IdMov);
-            if (!string.Equals(ConfigurationManager.AppSettings["GuaraNfse.Habilitada"], "true",
-                StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("A transmissão de NFS-e está desabilitada neste RM Host.");
+            if (parametros.ConsultarRetornoTeste)
+            {
+                TesteEmissaoIpm.Consultar(DBS, chave, parametros);
+                return;
+            }
+            if (parametros.SomenteTeste || parametros.GerarXmlTeste || parametros.ModoOficial)
+            {
+                if (parametros.GerarXmlTeste)
+                    TesteEmissaoIpm.Gerar(DBS, chave, parametros);
+                else
+                    parametros.FriendlyLogs = TesteEmissaoIpm.Enviar(DBS, chave, parametros);
+                parametros.SuccessMessage = parametros.FriendlyLogs;
+                return;
+            }
+
+            var habilitada = ConfigurationManager.AppSettings["GuaraNfse.Habilitada"];
+            var modo = ConfigurationManager.AppSettings["GuaraNfse.Modo"];
+            if (!string.Equals(habilitada, "true", StringComparison.OrdinalIgnoreCase))
+            {
+                var configuracao = Path.GetFileName(AppDomain.CurrentDomain.SetupInformation.ConfigurationFile);
+                throw new InvalidOperationException($"A transmissão de NFS-e está desabilitada na configuração {configuracao}.");
+            }
+
+            if (!string.Equals(modo, "Emissao", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Configure explicitamente GuaraNfse.Modo como Teste ou Emissao.");
 
             var nomeIntegracao = ConfigurationManager.AppSettings["GuaraNfse.Integracao"];
             var tipo = string.IsNullOrWhiteSpace(nomeIntegracao)

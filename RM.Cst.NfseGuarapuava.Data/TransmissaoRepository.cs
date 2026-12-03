@@ -67,8 +67,8 @@ namespace RM.Cst.NfseGuarapuava.Data
 SELECT t.CodFilial,t.Emissor,t.EscopoFiscal,t.Identificador,t.SituacaoFiscal,t.SituacaoRm,
        t.Reserva,CONVERT(bit, IIF(t.ReservaAteUtc <= SYSUTCDATETIME(), 1, 0)),
        r.Tipo,r.XmlRetorno,r.Numero,r.CodigoVerificacao,r.Protocolo,r.StatusHttp,r.CodigoEmissor
-FROM dbo.GuaraNfseTransmissao t
-LEFT JOIN dbo.GuaraNfseRetorno r ON r.Id=t.RetornoFinal
+FROM dbo.ZDEVNFSETRANSMISSAO t
+LEFT JOIN dbo.ZDEVNFSERETORNO r ON r.Id=t.RetornoFinal
 WHERE t.CodColigada=@coligada AND t.IdMov=@movimento;"))
             using (var reader = cmd.ExecuteReader())
             {
@@ -109,7 +109,7 @@ SET XACT_ABORT ON;
 BEGIN TRANSACTION;
 DECLARE @reservada bit = 0;
 
-UPDATE dbo.GuaraNfseTransmissao WITH (UPDLOCK, HOLDLOCK)
+UPDATE dbo.ZDEVNFSETRANSMISSAO WITH (UPDLOCK, HOLDLOCK)
 SET Reserva=@reserva, ReservaAteUtc=DATEADD(minute, 5, SYSUTCDATETIME()),
     Usuario=@usuario, SituacaoFiscal=1
 WHERE CodColigada=@coligada AND IdMov=@movimento
@@ -118,10 +118,10 @@ WHERE CodColigada=@coligada AND IdMov=@movimento
   AND CodFilial=@filial AND Emissor=@emissor AND EscopoFiscal=@escopo AND Identificador=@identificador;
 
 IF @@ROWCOUNT = 1 SET @reservada = 1;
-ELSE IF NOT EXISTS (SELECT 1 FROM dbo.GuaraNfseTransmissao WITH (UPDLOCK,HOLDLOCK)
+ELSE IF NOT EXISTS (SELECT 1 FROM dbo.ZDEVNFSETRANSMISSAO WITH (UPDLOCK,HOLDLOCK)
                     WHERE CodColigada=@coligada AND IdMov=@movimento)
 BEGIN
-    INSERT dbo.GuaraNfseTransmissao
+    INSERT dbo.ZDEVNFSETRANSMISSAO
         (CodColigada,IdMov,CodFilial,Emissor,EscopoFiscal,Identificador,SituacaoFiscal,Reserva,ReservaAteUtc,Usuario)
     VALUES
         (@coligada,@movimento,@filial,@emissor,@escopo,@identificador,1,@reserva,
@@ -145,7 +145,7 @@ SELECT @reservada;"))
         {
             using (var connection = Abrir())
             using (var cmd = Comando(connection, chave, @"
-UPDATE dbo.GuaraNfseTransmissao
+UPDATE dbo.ZDEVNFSETRANSMISSAO
 SET XmlEnvio=@xml, InicioEnvioUtc=SYSUTCDATETIME(), SituacaoFiscal=2,
     ReservaAteUtc=DATEADD(minute, 5, SYSUTCDATETIME())
 WHERE CodColigada=@coligada AND IdMov=@movimento
@@ -166,7 +166,7 @@ SELECT @@ROWCOUNT;"))
 SET XACT_ABORT ON;
 BEGIN TRANSACTION;
 DECLARE @atual tinyint;
-SELECT @atual=SituacaoFiscal FROM dbo.GuaraNfseTransmissao WITH (UPDLOCK,HOLDLOCK)
+SELECT @atual=SituacaoFiscal FROM dbo.ZDEVNFSETRANSMISSAO WITH (UPDLOCK,HOLDLOCK)
 WHERE CodColigada=@coligada AND IdMov=@movimento AND Reserva=@reserva
   AND ((@origem=N'verificacao' AND SituacaoFiscal=1 AND ReservaAteUtc > SYSUTCDATETIME())
        OR (@origem=N'envio' AND InicioEnvioUtc IS NOT NULL)
@@ -176,13 +176,13 @@ WHERE CodColigada=@coligada AND IdMov=@movimento AND Reserva=@reserva
 DECLARE @gravado bit = 0;
 IF @atual IS NOT NULL
 BEGIN
-    INSERT dbo.GuaraNfseRetorno
+    INSERT dbo.ZDEVNFSERETORNO
         (CodColigada,IdMov,Reserva,Origem,Tipo,XmlRetorno,Numero,CodigoVerificacao,Protocolo,StatusHttp,CodigoEmissor)
     VALUES (@coligada,@movimento,@reserva,@origem,@tipo,@xml,@numero,@codigo,@protocolo,@http,@codigoEmissor);
 
     IF @atual IN (1,2,3)
     BEGIN
-        UPDATE dbo.GuaraNfseTransmissao
+        UPDATE dbo.ZDEVNFSETRANSMISSAO
         SET SituacaoFiscal=@estado,
             SituacaoRm=CASE WHEN @estado=4 THEN 1 ELSE SituacaoRm END,
             RetornoFinal=CASE WHEN @estado IN (4,5) THEN CONVERT(bigint,SCOPE_IDENTITY()) ELSE RetornoFinal END,
@@ -318,7 +318,7 @@ SELECT @resultado;"))
         private static void MarcarAtualizacao(SqlConnection connection, MovimentoKey chave, SituacaoRm estado, bool falha)
         {
             using (var cmd = Comando(connection, chave, @"
-UPDATE dbo.GuaraNfseTransmissao SET SituacaoRm=@rm,FalhaRm=@falha,UltimaAtualizacaoRmUtc=SYSUTCDATETIME()
+UPDATE dbo.ZDEVNFSETRANSMISSAO SET SituacaoRm=@rm,FalhaRm=@falha,UltimaAtualizacaoRmUtc=SYSUTCDATETIME()
 WHERE CodColigada=@coligada AND IdMov=@movimento AND SituacaoFiscal=4 AND SituacaoRm=1;"))
             {
                 Parametro(cmd, "@rm", SqlDbType.TinyInt, (byte)estado);

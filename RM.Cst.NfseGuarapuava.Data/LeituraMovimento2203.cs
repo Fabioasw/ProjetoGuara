@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Data.Common;
+using System.Text.RegularExpressions;
 using RM.Cst.NfseGuarapuava.Intf;
 using RM.Lib.Data;
 
@@ -26,10 +27,25 @@ WHERE m.CODCOLIGADA=@coligada AND m.IDMOV=@movimento AND m.CODFILIAL=@filial
 
         private const string Itens = @"
 SELECT i.NSEQITMMOV,i.IDPRD,i.QUANTIDADE,i.PRECOUNITARIO,i.VALORTOTALITEM,i.VALORDESC,i.RATEIODESC,
-       p.DESCRICAO,p.TIPO
+       p.DESCRICAO,p.TIPO,CONVERT(varchar(max),hist.HISTORICOLONGO),hist.HISTORICOCURTO,educ.Turma
 FROM dbo.TITMMOV i
 LEFT JOIN dbo.TPRD p ON p.CODCOLIGADA=i.CODCOLIGADA AND p.IDPRD=i.IDPRD
-WHERE i.CODCOLIGADA=@coligada AND i.IDMOV=@movimento
+LEFT JOIN dbo.TITMMOVHISTORICO hist ON hist.CODCOLIGADA=i.CODCOLIGADA AND hist.IDMOV=i.IDMOV
+    AND hist.NSEQITMMOV=i.NSEQITMMOV
+OUTER APPLY (
+    SELECT CASE WHEN COUNT(DISTINCT t.NOME)=1 THEN MIN(t.NOME) END AS Turma
+    FROM dbo.TMOVLAN v
+    JOIN dbo.SLAN l ON l.CODCOLIGADA=v.CODCOLIGADA AND l.IDLAN=v.IDLAN
+    JOIN dbo.SPARCELA s ON s.CODCOLIGADA=l.CODCOLIGADA AND s.IDPARCELA=l.IDPARCELA
+    JOIN dbo.SCONTRATO ct ON ct.CODCOLIGADA=s.CODCOLIGADA AND ct.RA=s.RA AND ct.IDPERLET=s.IDPERLET
+        AND ct.CODCONTRATO=s.CODCONTRATO
+    JOIN dbo.SMATRICPL mp ON mp.CODCOLIGADA=ct.CODCOLIGADA AND mp.RA=ct.RA AND mp.IDPERLET=ct.IDPERLET
+        AND mp.IDHABILITACAOFILIAL=ct.IDHABILITACAOFILIAL AND mp.CODFILIAL=i.CODFILIAL
+    JOIN dbo.STURMA t ON t.CODCOLIGADA=mp.CODCOLIGADA AND t.IDPERLET=mp.IDPERLET AND t.CODFILIAL=mp.CODFILIAL
+        AND t.CODTURMA=mp.CODTURMA
+    WHERE v.CODCOLIGADA=i.CODCOLIGADA AND v.IDMOV=i.IDMOV
+) educ
+WHERE i.CODCOLIGADA=@coligada AND i.IDMOV=@movimento AND i.CODFILIAL=@filial
 ORDER BY i.NSEQITMMOV;";
 
         private const string Tributos = @"
@@ -44,7 +60,7 @@ ORDER BY t.NSEQITMMOV,t.CODTRB;";
 SELECT DISTINCT i.NSEQITMMOV,t.CODTRB,escopo.Origem,escopo.Municipio,cfg.CODIGOSERVICO,cfg.CODIGOSERVICOFEDERAL
 FROM dbo.TMOV m
 JOIN dbo.GFILIAL f ON f.CODCOLIGADA=m.CODCOLIGADA AND f.CODFILIAL=m.CODFILIAL
-JOIN dbo.TITMMOV i ON i.CODCOLIGADA=m.CODCOLIGADA AND i.IDMOV=m.IDMOV
+JOIN dbo.TITMMOV i ON i.CODCOLIGADA=m.CODCOLIGADA AND i.IDMOV=m.IDMOV AND i.CODFILIAL=m.CODFILIAL
 JOIN dbo.TTRBMOV t ON t.CODCOLIGADA=i.CODCOLIGADA AND t.IDMOV=i.IDMOV AND t.NSEQITMMOV=i.NSEQITMMOV
 CROSS APPLY (VALUES (N'Filial',f.ESTADO,f.CODMUNICIPIO),
                     (N'Prestação',m.CODETDMUNSERV,m.CODMUNSERVICO)) escopo(Origem,Uf,Municipio)
@@ -69,17 +85,22 @@ ORDER BY i.NSEQITMMOV,t.CODTRB,escopo.Origem;";
             using (var leitor = new DataTableReader(new[]
             {
                 cabecalho,
-                LerTabela(banco, "TITMMOV", Itens, chave),
+                LerTabela(banco, "TITMMOV", Itens, chave, filial),
                 LerTabela(banco, "TTRBMOV", Tributos, chave),
                 LerTabela(banco, "DTRBMUNICIPIOPRD", CodigosServico, chave)
             }))
                 return Mapear(leitor, chave, filial);
         }
 
-        private static DataTable LerTabela(IDbServices banco, string tabela, string sql, MovimentoKey chave) =>
-            banco.QuerySelect(tabela, sql.Replace("@coligada", ":1").Replace("@movimento", ":2"),
-                chave.CodColigada, chave.IdMov)
-            ?? throw new InvalidOperationException($"A consulta de {tabela} não devolveu a estrutura esperada.");
+        private static DataTable LerTabela(IDbServices banco, string tabela, string sql, MovimentoKey chave, int? filial = null)
+        {
+            var consulta = sql.Replace("@coligada", ":1").Replace("@movimento", ":2").Replace("@filial", ":3");
+            var parametros = filial.HasValue
+                ? new object[] { chave.CodColigada, chave.IdMov, filial.Value }
+                : new object[] { chave.CodColigada, chave.IdMov };
+            return banco.QuerySelect(tabela, consulta, parametros)
+                ?? throw new InvalidOperationException($"A consulta de {tabela} não devolveu a estrutura esperada.");
+        }
 
         internal static Movimento2203 Mapear(DbDataReader r, MovimentoKey chave, int filial)
         {
@@ -111,7 +132,9 @@ ORDER BY i.NSEQITMMOV,t.CODTRB,escopo.Origem;";
                 Sequencia = Convert.ToInt32(item[0]), IdProduto = Convert.ToInt32(item[1]),
                 Quantidade = CampoDecimal(item, 2), ValorUnitario = CampoDecimal(item, 3),
                 ValorTotalItem = CampoDecimal(item, 4), DescontoItem = CampoDecimal(item, 5),
-                DescontoRateado = CampoDecimal(item, 6), DescricaoServico = CampoTexto(item, 7),
+                DescontoRateado = CampoDecimal(item, 6),
+                DescricaoServico = DescreverServico(CampoTexto(item, 7), CampoTexto(item, 9),
+                    CampoTexto(item, 10), CampoTexto(item, 11)),
                 TipoProdutoRm = CampoTexto(item, 8)
             });
             movimento.Tributos = LerColecao(r, tributo => new TributoMovimento2203
@@ -130,6 +153,28 @@ ORDER BY i.NSEQITMMOV,t.CODTRB,escopo.Origem;";
             });
             return movimento;
         }
+
+        internal static string DescreverServico(string produto, string historicoLongo, string historicoCurto, string turma)
+        {
+            var historico = TemDadosEscolares(historicoLongo) ? historicoLongo :
+                TemDadosEscolares(historicoCurto) ? historicoCurto : null;
+            if (historico == null)
+                return produto;
+
+            var descricao = Regex.Replace(historico.Trim(), @"\s+", " ");
+            if (Regex.IsMatch(descricao, @"\b\d{1,2}[ºª°]?\s*(?:S[ÉE]RIE|ANO)\b", RegexOptions.IgnoreCase))
+                return descricao;
+
+            var serie = Regex.Match(turma ?? string.Empty,
+                @"\b\d{1,2}[ºª°]?\s*(?:S[ÉE]RIE|ANO)(?:\s+[\p{L}\d]{1,5})?\b", RegexOptions.IgnoreCase);
+            return serie.Success ? $"{descricao} - Série: {serie.Value}" : descricao;
+        }
+
+        private static bool TemDadosEscolares(string historico) =>
+            !string.IsNullOrWhiteSpace(historico) &&
+            Regex.IsMatch(historico, @"\bALUNO\b", RegexOptions.IgnoreCase) &&
+            Regex.IsMatch(historico, @"\bRA\b", RegexOptions.IgnoreCase) &&
+            Regex.IsMatch(historico, @"\bVENC\w*\s*[:.-]?\s*\d{2}/\d{2}/\d{4}\b", RegexOptions.IgnoreCase);
 
         private static IReadOnlyList<T> LerColecao<T>(DbDataReader leitor, Func<DbDataReader, T> ler)
         {

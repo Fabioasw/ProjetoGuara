@@ -8,8 +8,19 @@ namespace RM.Cst.NfseGuarapuava.Intf
     [DataContract(Namespace = "http://www.totvs.com.br/RM/")]
     public sealed class CstNfseTransmitirParams : RMSParamsProc
     {
+        public const string NomeProcesso = "CstNfseTransmitirProcData";
         [DataMember] public int CodColigadaMovimento { get; set; }
         [DataMember] public int IdMov { get; set; }
+        [DataMember] public bool SomenteTeste { get; set; }
+        [DataMember] public bool ConsultarRetornoTeste { get; set; }
+        [DataMember] public bool GerarXmlTeste { get; set; }
+        [DataMember] public bool ModoOficial { get; set; }
+        [DataMember] public string IdentificadorTeste { get; set; }
+        [DataMember] public string HashXmlTeste { get; set; }
+        [DataMember] public string XmlEnvioTeste { get; set; }
+        [DataMember] public string XmlRetornoTeste { get; set; }
+        [DataMember] public string LinkOficial { get; set; }
+        [DataMember] public string ResumoFiscalOficial { get; set; }
     }
 
     public enum SituacaoFiscal
@@ -58,7 +69,8 @@ namespace RM.Cst.NfseGuarapuava.Intf
         Inconclusivo,
         AusenciaConfirmada,
         Autorizada,
-        Rejeitada
+        Rejeitada,
+        TesteValido
     }
 
     public sealed class RetornoFiscal

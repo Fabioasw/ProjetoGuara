@@ -2,6 +2,7 @@ using System;
 using System.Data;
 using System.Drawing;
 using System.Globalization;
+using System.ServiceModel;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using RM.Cst.NfseGuarapuava.Intf;
@@ -47,10 +48,20 @@ namespace RM.Cst.NfseGuarapuava.Form
         private readonly Label contador = Rotulo(string.Empty, TextoSuave);
         private readonly Label status = Rotulo(string.Empty, TextoSuave);
         private readonly Label filial = Rotulo(string.Empty, Color.White);
+        private readonly Label contextoModo = Rotulo(string.Empty, Color.White);
         private readonly Label selecao = Rotulo("Selecione um movimento na fila.", TextoSuave);
         private readonly Button atualizar = Botao("Atualizar (F5)");
         private readonly Button detalhes = Botao("Abrir movimento");
         private readonly Button verXml = Botao("Ver XML", destaque: true);
+        private readonly Button gerarTeste = Botao("Gerar XML de teste");
+        private readonly Button enviarTeste = Botao("Enviar teste à IPM", destaque: true);
+        private readonly Button consultarRetorno = Botao("Consultar retorno");
+        private readonly CheckBox modoOficial = new CheckBox
+        {
+            Text = "Emissão oficial", AutoSize = true, Anchor = AnchorStyles.Right,
+            ForeColor = Color.White, BackColor = Azul, UseVisualStyleBackColor = false,
+            Font = new Font("Segoe UI", 10, FontStyle.Bold), Margin = Padding.Empty
+        };
         private readonly Button previa = Botao("Gerar prévia", destaque: true);
         private readonly Button copiar = Botao("Copiar XML");
         private readonly TabControl abas = new TabControl { Dock = DockStyle.Fill };
@@ -67,6 +78,7 @@ namespace RM.Cst.NfseGuarapuava.Form
         };
         private readonly Label mensagemXml = Rotulo("Selecione um movimento para consultar o XML.", TextoSuave);
         private DataTable pendencias;
+        private CstNfseTransmitirParams xmlPreparado;
         private bool ocupado;
         private bool aplicandoFiltro;
 
@@ -99,6 +111,18 @@ namespace RM.Cst.NfseGuarapuava.Form
             atualizar.Click += async (_, __) => await Atualizar();
             detalhes.Click += async (_, __) => await AbrirSelecionado(0);
             verXml.Click += async (_, __) => await AbrirSelecionado(4);
+            gerarTeste.Click += async (_, __) => await ExecutarTesteIpm(OperacaoTeste.Gerar);
+            enviarTeste.Click += async (_, __) => await ExecutarTesteIpm(OperacaoTeste.Enviar);
+            consultarRetorno.Click += async (_, __) => await ExecutarTesteIpm(OperacaoTeste.Consultar);
+            modoOficial.CheckedChanged += (_, __) =>
+            {
+                LimparDetalhes();
+                gerarTeste.Text = modoOficial.Checked ? "Gerar XML oficial" : "Gerar XML de teste";
+                enviarTeste.Text = modoOficial.Checked ? "Emitir NFS-e oficial" : "Enviar teste à IPM";
+                consultarRetorno.Text = modoOficial.Checked ? "Consultar retorno oficial" : "Consultar retorno";
+                AtualizarContextoModo();
+                AtualizarAcoes();
+            };
             previa.Click += async (_, __) => await AbrirSelecionado(4, gerarPrevia: true);
             copiar.Click += (_, __) => CopiarXml();
             fila.SelectionChanged += (_, __) => { if (!aplicandoFiltro) LimparDetalhes(); AtualizarAcoes(); };
@@ -136,10 +160,18 @@ namespace RM.Cst.NfseGuarapuava.Form
             var titulo = Rotulo("NFS-e de Guarapuava", Color.White);
             titulo.Font = new Font("Segoe UI", 19, FontStyle.Regular);
             cabecalho.Controls.Add(titulo, 0, 0);
-            cabecalho.Controls.Add(Rotulo("Movimentos 2.2.03 da filial, incluindo processados", Color.White), 0, 1);
+            AtualizarContextoModo();
+            cabecalho.Controls.Add(contextoModo, 0, 1);
             filial.TextAlign = ContentAlignment.MiddleRight;
             cabecalho.Controls.Add(filial, 1, 0);
+            cabecalho.Controls.Add(modoOficial, 1, 1);
             return cabecalho;
+        }
+
+        private void AtualizarContextoModo()
+        {
+            var modo = modoOficial.Checked ? "Emissão oficial" : "Modo teste";
+            contextoModo.Text = $"{modo} · Movimentos {Movimento2203.CodigoTipo}";
         }
 
         private Control CriarFiltros()
@@ -185,6 +217,7 @@ namespace RM.Cst.NfseGuarapuava.Form
             var acoes = LinhaBotoes();
             acoes.Controls.Add(copiar);
             acoes.Controls.Add(previa);
+            acoes.Controls.Add(verXml);
             areaXml.Controls.Add(acoes, 0, 2);
             AdicionarAba("XML de envio", areaXml);
             area.Controls.Add(detalhe, 0, 1);
@@ -197,13 +230,15 @@ namespace RM.Cst.NfseGuarapuava.Form
             rodape.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 90));
             rodape.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             rodape.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 155));
-            rodape.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 266));
+            rodape.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 595));
             var fechar = Botao("Fechar");
             fechar.Click += (_, __) => Close();
             rodape.Controls.Add(fechar, 0, 0);
             rodape.Controls.Add(contador, 2, 0);
             var acoes = LinhaBotoes();
-            acoes.Controls.Add(verXml);
+            acoes.Controls.Add(enviarTeste);
+            acoes.Controls.Add(consultarRetorno);
+            acoes.Controls.Add(gerarTeste);
             acoes.Controls.Add(detalhes);
             rodape.Controls.Add(acoes, 3, 0);
             return rodape;
@@ -272,8 +307,7 @@ namespace RM.Cst.NfseGuarapuava.Form
             finally { aplicandoFiltro = false; }
             contador.Text = $"{filtrado.Rows.Count} de {pendencias.Rows.Count} movimentos";
             status.Text = periodoInvalido ? "A data inicial é posterior à data final." :
-                filtrado.Rows.Count == 0 ? "Nenhum movimento para os filtros atuais." :
-                pendencias.Rows.Count == PendenciasNfse.LimiteDaFila ? "Consulta limitada aos 500 movimentos mais recentes da filial." : string.Empty;
+                filtrado.Rows.Count == 0 ? "Nenhum movimento para os filtros atuais." : string.Empty;
             LimparDetalhes();
             AtualizarAcoes();
         }
@@ -324,8 +358,159 @@ namespace RM.Cst.NfseGuarapuava.Form
             }
         }
 
+        private enum OperacaoTeste { Gerar, Enviar, Consultar }
+
+        private async Task ExecutarTesteIpm(OperacaoTeste operacao)
+        {
+            var linha = fila.CurrentRow?.DataBoundItem as DataRowView;
+            if (ocupado || linha == null)
+                return;
+
+            var idMov = (int)linha["IdMov"];
+            var codColigada = (int)linha["CodColigada"];
+            var codFilial = (int)linha["CodFilial"];
+            var enviar = operacao == OperacaoTeste.Enviar;
+            var consultar = operacao == OperacaoTeste.Consultar;
+            var preparar = operacao == OperacaoTeste.Gerar;
+            var oficial = modoOficial.Checked;
+            var aprovado = xmlPreparado;
+            if (enviar && (aprovado == null || aprovado.IdMov != idMov ||
+                aprovado.CodColigadaMovimento != codColigada || aprovado.ModoOficial != oficial))
+                return;
+            var confirmacao = oficial
+                ? $"Emitir oficialmente a NFS-e do movimento {idMov}, coligada {codColigada}, filial {codFilial}?{Environment.NewLine}{aprovado?.ResumoFiscalOficial}{Environment.NewLine}Confirme que a nota ainda não existe no portal."
+                : $"Enviar o movimento {idMov}, coligada {codColigada}, filial {codFilial}, para teste na IPM? O teste não emite NFS-e.";
+            if (enviar && MessageBox.Show(this,
+                confirmacao, oficial ? "Emitir NFS-e oficial" : "Enviar teste à IPM",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                return;
+
+            if (enviar || preparar)
+                xmlPreparado = null;
+            AlterarOcupado(true, consultar ? "Consultando o retorno no RM Host…" :
+                preparar ? "Gerando o XML no RM Host…" : "Enviando XML à IPM…");
+            try
+            {
+                var contexto = RMSSession.Context ?? throw new InvalidOperationException("Sessão do TOTVS RM indisponível.");
+                RMSParamsProc parametros = new CstNfseTransmitirParams
+                {
+                    CodColigadaMovimento = codColigada, IdMov = idMov,
+                    SomenteTeste = !oficial, ModoOficial = oficial,
+                    ConsultarRetornoTeste = consultar, GerarXmlTeste = preparar,
+                    IdentificadorTeste = enviar ? aprovado.IdentificadorTeste : null,
+                    HashXmlTeste = enviar ? aprovado.HashXmlTeste : null,
+                    ServerName = CstNfseTransmitirParams.NomeProcesso,
+                    ServiceInterface = typeof(IRMSProcess),
+                    ProcessName = "Teste IPM de Guarapuava",
+                    ActionName = nameof(CstNfseTransmitirAction),
+                    CodUsuario = contexto.CodUsuario,
+                    SaveLogInDatabase = false, SaveParamsExecution = false, ShowReExecuteButton = false
+                };
+                // O RM preenche identidade e conexão a partir da sessão autenticada do cliente.
+                parametros.Initialize(contexto);
+                var resultado = await Task.Run(() => ExecutarProcessoNoHost(parametros));
+                if (IsDisposed || Disposing)
+                    return;
+                if (preparar && !string.IsNullOrWhiteSpace(resultado?.HashXmlTeste))
+                {
+                    xmlPreparado = resultado;
+                    abas.SelectedIndex = 4;
+                    mensagemXml.Text = resultado.FriendlyLogs;
+                    xml.Text = resultado.XmlEnvioTeste;
+                    xml.SelectionStart = 0;
+                    xml.ScrollToCaret();
+                    AlterarOcupado(false, string.Empty);
+                    return;
+                }
+                AlterarOcupado(false, string.Empty);
+                if (consultar && resultado?.XmlEnvioTeste != null)
+                    ExibirRetornoTeste(resultado);
+                else
+                    MessageBox.Show(this, resultado?.FriendlyLogs ?? "O RM Host não retornou o resultado do teste.",
+                        oficial ? "Emissão oficial IPM" : "Teste IPM", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                DiagnosticoPendencias.Registrar("IPM: falha no teste ou na consulta.", ex);
+                if (IsDisposed || Disposing)
+                    return;
+                AlterarOcupado(false, "Não foi possível concluir a operação.");
+                MessageBox.Show(this, ex.Message, oficial ? "Emissão oficial IPM" : "Teste IPM",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        private static CstNfseTransmitirParams ExecutarProcessoNoHost(RMSParamsProc parametros)
+        {
+            // A ação de processo do RM usa o Broker remoto mesmo quando há serviços locais disponíveis.
+            var servidor = RMSBroker.CreateRemoteObject<IRMSProcess>(CstNfseTransmitirParams.NomeProcesso);
+            var canal = servidor as ICommunicationObject;
+            try
+            {
+                servidor.Execute(ref parametros);
+                canal?.Close();
+                return (CstNfseTransmitirParams)parametros;
+            }
+            catch
+            {
+                canal?.Abort();
+                throw;
+            }
+            finally
+            {
+                if (canal == null)
+                    (servidor as IDisposable)?.Dispose();
+            }
+        }
+
+        private void ExibirRetornoTeste(CstNfseTransmitirParams resultado)
+        {
+            using (var janela = new global::System.Windows.Forms.Form
+            {
+                Text = resultado.ModoOficial ? "Retorno oficial da IPM" : "Retorno de teste da IPM",
+                ClientSize = new Size(820, 500),
+                StartPosition = FormStartPosition.CenterParent, MinimizeBox = false, ShowInTaskbar = false
+            })
+            {
+                var temLink = !string.IsNullOrWhiteSpace(resultado.LinkOficial);
+                var conteudo = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = temLink ? 3 : 2, ColumnCount = 1 };
+                conteudo.RowStyles.Add(new RowStyle(SizeType.Absolute, 60));
+                if (temLink)
+                    conteudo.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+                conteudo.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+                var resumo = Rotulo(resultado.FriendlyLogs, Texto);
+                resumo.Padding = new Padding(10, 0, 10, 0);
+                conteudo.Controls.Add(resumo, 0, 0);
+                if (temLink)
+                {
+                    var link = Botao("Copiar link da prefeitura");
+                    link.Click += (_, __) => Clipboard.SetText(resultado.LinkOficial);
+                    conteudo.Controls.Add(link, 0, 1);
+                }
+                var documentos = new TabControl { Dock = DockStyle.Fill };
+                documentos.TabPages.Add(PaginaXmlTeste("XML enviado", resultado.XmlEnvioTeste));
+                documentos.TabPages.Add(PaginaXmlTeste("Retorno da IPM", resultado.XmlRetornoTeste));
+                documentos.SelectedIndex = 1;
+                conteudo.Controls.Add(documentos, 0, temLink ? 2 : 1);
+                janela.Controls.Add(conteudo);
+                janela.ShowDialog(this);
+            }
+        }
+
+        private static TabPage PaginaXmlTeste(string titulo, string conteudo)
+        {
+            var pagina = new TabPage(titulo);
+            pagina.Controls.Add(new TextBox
+            {
+                Text = conteudo, Dock = DockStyle.Fill, Multiline = true, ReadOnly = true,
+                WordWrap = false, ScrollBars = ScrollBars.Both, AccessibleName = titulo
+            });
+            return pagina;
+        }
+
         private void LimparDetalhes()
         {
+            xmlPreparado = null;
             movimento.DataSource = itens.DataSource = tributos.DataSource = codigos.DataSource = null;
             abas.TabPages[1].Text = "Itens";
             abas.TabPages[2].Text = "Tributos";
@@ -345,8 +530,10 @@ namespace RM.Cst.NfseGuarapuava.Form
         private void AtualizarAcoes()
         {
             var selecionado = fila.CurrentRow?.DataBoundItem is DataRowView;
-            atualizar.Enabled = fila.Enabled = busca.Enabled = de.Enabled = ate.Enabled = !ocupado;
-            detalhes.Enabled = verXml.Enabled = previa.Enabled = selecionado && !ocupado;
+            atualizar.Enabled = fila.Enabled = busca.Enabled = de.Enabled = ate.Enabled = modoOficial.Enabled = !ocupado;
+            detalhes.Enabled = verXml.Enabled = previa.Enabled = gerarTeste.Enabled = consultarRetorno.Enabled =
+                selecionado && !ocupado;
+            enviarTeste.Enabled = selecionado && !ocupado && xmlPreparado != null;
             copiar.Enabled = xml.TextLength > 0 && !ocupado;
         }
 

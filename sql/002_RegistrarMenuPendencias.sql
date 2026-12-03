@@ -1,14 +1,16 @@
--- Preparação local. O modo padrão apenas consulta o cadastro da ação.
+-- Informe o nome do servidor aprovado antes de executar. O modo padrão apenas consulta.
 SET NOCOUNT ON;
 SET XACT_ABORT ON;
 
 DECLARE @Aplicar bit = 0;
+DECLARE @ServidorEsperado sysname = NULL;
 DECLARE @IdAction varchar(200) = 'RM.Cst.NfseGuarapuava.Form.CstNfsePendenciasAction';
 DECLARE @UsuarioAuditoria varchar(100) = 'mestre';
 DECLARE @IdInserido varchar(50) = NULL;
 
-IF DB_NAME() <> N'Corpore_Week' OR COALESCE(CONVERT(sysname, SERVERPROPERTY('InstanceName')), N'') <> N'csc'
-    THROW 50002, 'Conexão fora de Corpore_Week na instância csc.', 1;
+IF @ServidorEsperado IS NULL OR DB_NAME() <> N'CorporeRM'
+    OR COALESCE(CONVERT(sysname, SERVERPROPERTY('ServerName')), N'') <> @ServidorEsperado
+    THROW 50002, N'Informe o servidor aprovado e execute na base CorporeRM correspondente.', 1;
 
 IF OBJECT_ID(N'dbo.GCSTINSTACTION', N'U') IS NULL
     THROW 50003, 'Cadastro de ações customizadas do RM não localizado.', 1;

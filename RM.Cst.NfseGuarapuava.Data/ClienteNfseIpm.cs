@@ -55,21 +55,79 @@ namespace RM.Cst.NfseGuarapuava.Data
 
         public RetornoFiscal Enviar(byte[] xmlPersistido, string identificador)
         {
+            ValidarEnvio(xmlPersistido, identificador, teste: false);
+            return Interpretar(EnviarXml(xmlPersistido), identificador: identificador);
+        }
+
+        public RetornoFiscal ValidarEmissao(byte[] xml, string identificador)
+        {
+            ValidarEnvio(xml, identificador, teste: true);
+            var retorno = EnviarXml(xml);
+            var raiz = LerRaiz(retorno.Xml);
+            var mensagens = raiz?.Elements("mensagem").SelectMany(m => m.Elements("codigo")).ToArray();
+            if ((raiz?.Name == "retorno" || raiz?.Name == "nfse") &&
+                retorno.StatusHttp >= 200 && retorno.StatusHttp < 300 &&
+                mensagens?.Length == 1 &&
+                string.Equals(mensagens[0].Value.Trim().TrimEnd('.'), "NFS-e válida para emissão",
+                    StringComparison.OrdinalIgnoreCase) && ConfirmarRetornoDeTeste(raiz))
+            {
+                retorno.Tipo = TipoRetorno.TesteValido;
+                return retorno;
+            }
+
+            var interpretado = Interpretar(retorno, identificador: identificador);
+            if (interpretado.Tipo == TipoRetorno.Autorizada)
+                interpretado.Tipo = TipoRetorno.Inconclusivo;
+            return interpretado;
+        }
+
+        private bool ConfirmarRetornoDeTeste(XElement raiz)
+        {
+            var numeros = raiz.Descendants("numero_nfse")
+                .Where(e => !string.IsNullOrWhiteSpace(e.Value)).ToArray();
+            var autenticidades = raiz.Descendants("cod_verificador_autenticidade")
+                .Where(e => !string.IsNullOrWhiteSpace(e.Value)).ToArray();
+            if (numeros.Length == 0 && autenticidades.Length == 0)
+                return true;
+            if (numeros.Length != 1 || autenticidades.Length != 1 || numeros[0].Parent != autenticidades[0].Parent ||
+                autenticidades[0].Value.Trim().Length > 40)
+                return false;
+
+            // O IPM de Guarapuava pode simular um número e um código mesmo com nfse_teste=1.
+            // Confirma que o código simulado não é encontrado antes de considerar o teste aprovado.
+            try
+            {
+                var consulta = ConsultarPorAutenticidade(autenticidades[0].Value.Trim());
+                return consulta.StatusHttp >= 200 && consulta.StatusHttp < 300 &&
+                    consulta.Tipo != TipoRetorno.Autorizada && consulta.CodigoEmissor == 206;
+            }
+            catch (Exception ex) when (ex is HttpRequestException || ex is OperationCanceledException || ex is IOException)
+            {
+                return false;
+            }
+        }
+
+        private static void ValidarEnvio(byte[] xmlPersistido, string identificador, bool teste)
+        {
             if (string.IsNullOrWhiteSpace(identificador) || identificador.Length > 80)
                 throw new ArgumentException("Identificador IPM inválido.", nameof(identificador));
 
             var raiz = LerRaiz(xmlPersistido);
+            var marcadoresTeste = raiz?.Elements("nfse_teste").ToArray();
+            var modoValido = teste
+                ? marcadoresTeste?.Length == 1 && raiz.Elements().First() == marcadoresTeste[0]
+                    && marcadoresTeste[0].Value == "1" && !marcadoresTeste[0].HasElements
+                : marcadoresTeste?.Length == 0;
             if (raiz?.Name != "nfse" || raiz.Elements("identificador").Count() != 1 ||
                 Valor(raiz, "identificador") != identificador || raiz.Elements("pesquisa").Any() ||
-                raiz.Elements("nfse_teste").Any() || raiz.Elements("nf").Count() != 1 ||
-                raiz.Element("nf").Element("situacao") != null ||
+                !modoValido || raiz.Elements("nf").Count() != 1 ||
+                raiz.Element("nf").Elements().Any(e => e.Name == "situacao" || e.Name == "situacao_codigo_nfse"
+                    || e.Name == "numero_nfse" || e.Name == "cod_verificador_autenticidade") ||
                 string.IsNullOrWhiteSpace(Valor(raiz.Element("nf"), "valor_total")) ||
                 string.IsNullOrWhiteSpace(Valor(raiz.Element("prestador"), "cpfcnpj")))
                 throw new ArgumentException("O XML deve ter o identificador persistido e representar uma emissão IPM.",
                     nameof(xmlPersistido));
 
-            var retorno = EnviarXml(xmlPersistido);
-            return Interpretar(retorno, identificador: identificador);
         }
 
         public RetornoFiscal ConsultarPorAutenticidade(string codigo)
@@ -202,7 +260,7 @@ namespace RM.Cst.NfseGuarapuava.Data
             {
                 case 2: case 3: case 7: case 8: case 11: case 12: case 13: case 14:
                 case 15: case 16: case 17: case 18: case 19: case 20: case 21: case 22:
-                case 23: case 24: case 26:
+                case 23: case 24: case 26: case 34:
                     return true;
                 default:
                     return false;

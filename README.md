@@ -18,9 +18,29 @@ O arquivo `sql/001_ControleTransmissao.sql` define o esquema. A consulta somente
 
 - Ação a cadastrar: `RM.Cst.NfseGuarapuava.Form.CstNfsePendenciasAction`.
 - Caminho no cliente desktop: **NFS-e de Guarapuava → Transmissão fiscal → Pendências de NFS-e**.
-- O script `sql/002_RegistrarMenuPendencias.sql` segue o cadastro `GCSTINSTACTION` da ação Financeiro do legado. Ele consulta por padrão, exige o banco Corpore_Week na instância csc e preserva um cadastro existente. Após autorização e implantação do esquema e das DLLs, vincule essa ação à visão desejada pela personalização do RM e valide o perfil de acesso.
-- O menu só abre a consulta. São exibidos os candidatos 2.2.03 a partir de 11/01/2026, restritos à coligada e à filial da sessão.
+- O script `sql/002_RegistrarMenuPendencias.sql` registra a ação em `GCSTINSTACTION`. Informe o servidor aprovado no parâmetro do script. Ele consulta por padrão, exige o banco `CorporeRM` do servidor informado e preserva um cadastro existente. Vincule a ação à visão desejada pela personalização do RM e valide o perfil de acesso.
+- Durante o piloto, a consulta exibe os movimentos do tipo `2.2.03` que têm perfil ativo na coligada e filial da sessão.
 - A tela segue a fila visual de `FrmImportQueue` e a integração nativa de `FrmDocumentosMovimento`. O operador pode buscar por ID, número ou tomador, filtrar por data e consultar as abas Movimento, Itens, Tributos, Códigos de serviço e XML de envio. O valor apresentado na fila é o líquido do RM. Ao abrir a aba de XML, a consulta mostra os bytes gravados como texto. A prévia usa o gerador em memória e depende do mapeamento fiscal confirmado no Host. Essas ações são de consulta.
+
+## Primeiro teste de emissão pelo RM Host
+
+Na tela de pendências, selecione um movimento com perfil ativo e clique em **Gerar XML de teste**. Confira o arquivo na aba **XML de envio** e clique em **Enviar teste à IPM**. Se os dados mudarem depois da geração, será necessário gerar o XML novamente. A sessão do RM fornece a filial e a conexão. O processo `CstNfseTransmitirProcData` registra o XML conferido em `dbo.ZDEVTNFEMUNICIPAL`, chama a IPM com `nfse_teste=1` e guarda o resultado. **Consultar retorno** abre os dados da tentativa mais recente e os dois XMLs. O teste não atualiza a nota municipal.
+
+Aplique `sql/003_ControleTesteIpm.sql` no banco selecionado para o teste e disponibilize ao RM Host acesso de consulta, inserção e atualização na tabela de teste. As tabelas próprias usam o prefixo `ZDEV`.
+
+O cliente usa o Broker padrão do TOTVS. O teste consulta `dbo.ZDEVNFSECONFIGTESTE` pela conexão da sessão do RM. O cadastro vincula coligada, filial e movimento ao perfil fiscal e à credencial da IPM. Em `OperadorRm`, o valor `*` permite qualquer usuário autenticado naquela sessão com acesso à ação. A senha é criptografada pelo certificado `ZDEVNFSEIPMTeste` e é lida apenas ao enviar. O script `sql/004_ConfiguracaoTesteIpm.sql` cria a tabela e o certificado em um banco com chave mestra.
+
+Em outro Host que já tem a ação registrada e aponta para o mesmo `CorporeRM`, pare o Host, feche o cliente, atualize as três DLLs da mesma compilação em `RM.Net` e `RM.Net\Custom` e abra o TOTVS novamente. A rotina de teste não usa arquivo de configuração no servidor.
+
+O perfil é um XML com raiz `EmissaoIpm2203` e elementos do mesmo nome das propriedades de [EmissaoIpm2203](RM.Cst.NfseGuarapuava.Intf/EmissaoIpm2203.cs), com um elemento `Itens/Item` por sequência do RM. Use decimais com ponto no perfil. O conector aplica o formato IPM no envio. Informe `MapeamentoConfirmado=true` após confirmar o fato gerador, valores, regras de assinatura, RPS e unidades, códigos TOM e a tributação. Informe `DestacarIbsCbs` e, quando aplicável, o grupo `IbsCbs`. O identificador é criado automaticamente por execução. A implementação cobre a NFS-e regular com tomador nacional e sem exigência de assinatura. Operações com regras adicionais exigem validação do layout antes do teste.
+
+Confirme a alíquota e a classificação aplicáveis ao movimento antes de preparar o perfil. Consulte a [Nota Técnica IPM 122/2025, seção 5.4](https://wiki.ipm.com.br/?download=2025122#page=37) para o layout com IBS e CBS.
+
+O piloto oficial pela grid usa `sql/006_EmissaoOficialPilotoIpm.sql` e `sql/007_VincularAutorizacaoRm.sql`. O cadastro oficial exige perfil fiscal e operador específicos. Na grid, marque **Emissão oficial**, gere e confira o XML e clique em **Emitir NFS-e oficial**. O piloto usa o desconto do movimento (`VALORDESC`, ou zero quando vazio), compara o XML com o teste aprovado e registra uma única tentativa oficial por movimento antes de enviar. **Consultar retorno oficial** confirma a autenticidade na IPM, permite copiar o link e vincula o XML completo ao registro fiscal rejeitado do mesmo movimento. O vínculo registra a autorização em `TNFEMUNICIPALHIST` e conserva o XML anterior, o retorno original e o XML autorizado em `ZDEVTNFEMUNICIPAL`. A atualização não altera os valores financeiros do movimento.
+
+Na descrição do serviço escolar, o gerador prefere o histórico do item quando ele já contém aluno, RA e vencimento. Se a turma vinculada ao contrato identifica uma única série e o histórico ainda não a menciona, o gerador a acrescenta. Notas já autorizadas conservam a descrição recebida da prefeitura.
+
+O modo legado `Emissao` continua dependente da configuração `GuaraNfse.Integracao`, do controle SQL e da implementação concreta das regras fiscais do RM para outros movimentos.
 
 ## API municipal IPM
 
@@ -38,7 +58,7 @@ O cliente HTTP já implementa envio, consulta e interpretação da resposta. A i
 
 O `Trace` do processo servidor emite eventos `GuaraNfse` para reserva, início do envio, resultado gravado e atualização do RM. Configure a coleta de Trace no Host de homologação. Os eventos usam chaves internas, identificador da tentativa, códigos HTTP/IPM e tipo de falha.
 
-A auditoria persistente fica nas tabelas `GuaraNfseTransmissao` e `GuaraNfseRetorno`. Consulte os metadados de um movimento com `sql/ConsultarAuditoriaNfse.sql`. O XML fiscal é armazenado nas tabelas de controle e fica fora do log de diagnóstico.
+A auditoria persistente fica nas tabelas `ZDEVNFSETRANSMISSAO` e `ZDEVNFSERETORNO`. Consulte os metadados de um movimento com `sql/ConsultarAuditoriaNfse.sql`. O XML fiscal é armazenado nas tabelas de controle e fica fora do log de diagnóstico.
 
 ## Esteira local
 

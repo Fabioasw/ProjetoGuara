@@ -12,10 +12,10 @@ IF COALESCE(@CodColigada, 0) <= 0 OR COALESCE(@IdMov, 0) <= 0
 SELECT CodColigada, IdMov, CodFilial, Emissor, SituacaoFiscal, SituacaoRm, Reserva,
        ReservaAteUtc, InicioEnvioUtc, DATALENGTH(XmlEnvio) AS BytesXmlEnvio,
        FalhaRm, UltimaAtualizacaoRmUtc, RetornoFinal
-FROM dbo.GuaraNfseTransmissao
+FROM dbo.ZDEVNFSETRANSMISSAO
 WHERE CodColigada = @CodColigada AND IdMov = @IdMov;
 
 SELECT Id, Reserva, RecebidoUtc, Origem, Tipo, StatusHttp, CodigoEmissor, DATALENGTH(XmlRetorno) AS BytesXmlRetorno
-FROM dbo.GuaraNfseRetorno
+FROM dbo.ZDEVNFSERETORNO
 WHERE CodColigada = @CodColigada AND IdMov = @IdMov
 ORDER BY Id;

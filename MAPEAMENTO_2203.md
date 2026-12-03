@@ -25,9 +25,9 @@ As operações de escrita do conector ficam nas tabelas próprias:
 
 | Operação | Comportamento |
 |---|---|
-| Reserva | `INSERT` em `GuaraNfseTransmissao` para a primeira reserva e `UPDATE` para assumir reserva vencida antes do envio. A chave do movimento e o identificador fiscal são únicos. |
+| Reserva | `INSERT` em `ZDEVNFSETRANSMISSAO` para a primeira reserva e `UPDATE` para assumir reserva vencida antes do envio. A chave do movimento e o identificador fiscal são únicos. |
 | Início | `UPDATE` condicional ao token válido, persistindo o XML de envio antes da chamada à IPM. |
-| Resposta | `INSERT` em `GuaraNfseRetorno` com origem, token, códigos e XML, seguido de `UPDATE` do estado fiscal na mesma transação curta. |
+| Resposta | `INSERT` em `ZDEVNFSERETORNO` com origem, token, códigos e XML, seguido de `UPDATE` do estado fiscal na mesma transação curta. |
 | Retomada | `SELECT` em `TNFEMUNICIPAL` pela chave original e `UPDATE` no controle próprio para refletir confirmação ou pendência. |
 | Menu | O registro em `GCSTINSTACTION` está no script de implantação separado e parte em modo de consulta. |
 
@@ -42,12 +42,12 @@ O caminho suportado para conferência e lançamento é **Vendas → Faturamento 
 | `situacao_codigo_nfse=1` e uma nota correlacionada | Comprovar autorização fiscal. No RM, `TNFEMUNICIPAL.STATUS='A'` conforme `FisNFeStatusEnum`. |
 | `numero_nfse` | Número da NFS-e em `TNFEMUNICIPAL.NUMERONFSE`. Usar o movimento original, sem renumerar `TMOV.NUMEROMOV`. |
 | `cod_verificador_autenticidade` | Campo Código de Verificação da tela municipal, ligado a `TNFEMUNICIPAL.PROTOCOLO` no formulário nativo. O código de verificação e o protocolo retornado pelo provedor continuam distintos no controle próprio. |
-| XML autorizado | Preservar a resposta original em `GuaraNfseRetorno`. O destino fiscal nativo é `TNFEMUNICIPAL.XMLNFE`. Antes da importação, confirmar qual XML da nota autorizada é aceito pelos consumidores do RM. |
+| XML autorizado | Preservar a resposta original em `ZDEVNFSERETORNO`. O destino fiscal nativo é `TNFEMUNICIPAL.XMLNFE`. Antes da importação, confirmar qual XML da nota autorizada é aceito pelos consumidores do RM. |
 | `data_nfse`, `hora_nfse` e `serie_nfse` | Preservar no XML. `DATAAUTORIZACAO` existe no RM, mas sua origem e regra de preenchimento precisam ser validadas. A série retornada pertence à nota autorizada. |
 
 As DLLs locais confirmam o DataServer público `RM.Fis.RotinasFiscais.Municipais.FisNFeMunicipalData` e o serviço `IFisNFeMunicipalService.VerificaPermissaoEditarStatusNota(int)`. O DataServer lê pela chave do movimento. No fluxo nativo de gravação, `SavingRow` registra histórico e chama rotinas que podem atualizar segundo número/data do movimento ou lançamento financeiro. Para 2.2.xx também pode acionar `MovAtualizaDadosConsultaNFSe`, que altera dados em `TMOVFISCAL` e a alíquota em `TTRBMOV`. Esses efeitos foram inspecionados em `RM.Fis.RotinasFiscais.Data.dll` 12.1.2606.101, `RM.Fis.RotinasFiscais.Service.dll` 12.1.2606.125 e `RM.Mov.Movimento.Service.dll` 12.1.2606.125.
 
-**Decisão de implementação:** o adaptador de escrita automático permanece desabilitado até confirmar uma operação suportada para atualizar somente os dados fiscais pretendidos. O processo nativo de consulta que cria um novo movimento também fica fora do fluxo. A alternativa suportada para a homologação é a edição pela tela oficial com a permissão apropriada, após verificar seus efeitos no tipo 2.2.03.
+**Vinculação do piloto:** a consulta oficial chama `dbo.ZDEVNFSEVINCULARM` para atualizar a situação fiscal, o número, a autenticidade, a data da autorização e o XML completo da nota no movimento original. O procedimento exige emissão oficial e consulta confirmadas, conserva o XML anterior e grava a mudança de situação no histórico municipal. Os campos financeiros e o número do movimento não são alterados. Esse vínculo tem escopo de piloto. A rotina genérica do RM que pode criar outro movimento ou alterar valores financeiros fica fora desse fluxo.
 
 **Retomada:** ler novamente a situação nativa pela chave original. Quando status, número e código de verificação já coincidirem com a autorização salva, concluir como atualizada. Divergência mantém pendência para conciliação. Preservar a autorização já registrada e bloquear nova transmissão em ambos os casos.
 

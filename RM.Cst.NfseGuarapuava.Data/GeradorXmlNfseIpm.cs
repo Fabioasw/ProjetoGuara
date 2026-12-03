@@ -18,7 +18,7 @@ namespace RM.Cst.NfseGuarapuava.Data
         {
             var tipoTomador = movimento.TipoTomadorRm?.Trim();
             var previa = new XDocument(
-                new XComment(" PRÉVIA DE CONFERÊNCIA. IPM NTE 35/2021 v2.9, seção 4.1. "),
+                new XComment(" PRÉVIA DE CONFERÊNCIA. IPM NTE 35/2021 e NTE 122/2025. "),
                 new XComment(" Elementos vazios indicam dados pendentes ou opcionais. Os grupos condicionais aparecem para inspeção. "),
                 new XElement("nfse",
                     new XElement("nfse_teste", "1"),
@@ -44,7 +44,8 @@ namespace RM.Cst.NfseGuarapuava.Data
                         new XElement("valor_rps"),
                         new XElement("valor_pis"),
                         new XElement("valor_cofins"),
-                        new XElement("observacao")),
+                        new XElement("observacao"),
+                        new XElement("IBSCBS", new XElement("cLocalidadeIncid"))),
                     new XElement("prestador",
                         ValorPrevia("cpfcnpj", RemoverMascara(movimento.DocumentoPrestador)),
                         new XComment(" Pendente: código TOM do município do prestador. "),
@@ -83,7 +84,13 @@ namespace RM.Cst.NfseGuarapuava.Data
                         new XElement("tipo_pagamento"),
                         new XElement("parcelas",
                             new XElement("parcela", new XElement("numero"), new XElement("valor"),
-                                new XElement("data_vencimento"))))));
+                                new XElement("data_vencimento")))),
+                    new XElement("IBSCBS",
+                        new XElement("finNFSe", "0"),
+                        new XElement("indFinal"),
+                        new XElement("cIndOp"),
+                        new XElement("valores", new XElement("trib", new XElement("gIBSCBS",
+                            new XElement("CST"), new XElement("cClassTrib")))))));
             return "<?xml version=\"1.0\" encoding=\"utf-8\"?>" + Environment.NewLine + previa;
         }
 
@@ -97,6 +104,7 @@ namespace RM.Cst.NfseGuarapuava.Data
                 ValorPrevia("unidade_quantidade", FormatarDecimal(item?.Quantidade)),
                 ValorPrevia("unidade_valor_unitario", FormatarDecimal(item?.ValorUnitario)),
                 new XElement("codigo_item_lista_servico"),
+                new XElement("codigo_nbs"),
                 new XElement("codigo_atividade"),
                 ValorPrevia("descritivo", item?.DescricaoServico),
                 new XComment(" Pendentes: enquadramento, alíquota, base, dedução e ISS retido conforme a regra fiscal IPM. "),
@@ -120,7 +128,7 @@ namespace RM.Cst.NfseGuarapuava.Data
             catch (XmlException) { return new XElement(nome); }
         }
 
-        public static MovimentoFiscal Preparar(Movimento2203 movimento, EmissaoIpm2203 emissao)
+        public static MovimentoFiscal Preparar(Movimento2203 movimento, EmissaoIpm2203 emissao, bool teste = false)
         {
             if (emissao?.MapeamentoConfirmado != true)
                 throw new InvalidOperationException("Confirme o mapeamento fiscal do 2.2.03 antes de gerar o XML IPM.");
@@ -130,6 +138,10 @@ namespace RM.Cst.NfseGuarapuava.Data
                 throw new InvalidOperationException("Confirme se a filial usa RPS e unidades de serviço.");
             if (emissao.RequerRps.Value != (emissao.Rps != null))
                 throw new InvalidOperationException("O bloco RPS deve corresponder à configuração confirmada para a filial.");
+            if (teste && !emissao.DestacarIbsCbs.HasValue)
+                throw new InvalidOperationException("Confirme se a operação exige destaque de IBS e CBS.");
+            if ((emissao.DestacarIbsCbs == true) != (emissao.IbsCbs != null))
+                throw new InvalidOperationException("O grupo IBS/CBS deve corresponder ao enquadramento confirmado.");
             if (movimento?.Chave == null || movimento.CodFilial <= 0 ||
                 movimento.DataMovimento < Movimento2203.InicioRecorte)
                 throw new InvalidOperationException("O XML exige um movimento 2.2.03 do recorte.");
@@ -146,6 +158,7 @@ namespace RM.Cst.NfseGuarapuava.Data
 
             var porSequencia = confirmados.ToDictionary(i => i.SequenciaItem);
             var raiz = new XElement("nfse",
+                teste ? new XElement("nfse_teste", "1") : null,
                 new XElement("identificador", identificador),
                 CriarRps(emissao.Rps),
                 CriarCabecalho(emissao),
@@ -157,8 +170,10 @@ namespace RM.Cst.NfseGuarapuava.Data
                 {
                     if (!porSequencia.TryGetValue(item.Sequencia, out var confirmado))
                         throw new InvalidOperationException($"Falta o mapeamento IPM do item {item.Sequencia}.");
-                    return CriarItem(item, confirmado, emissao.RequerUnidades.Value);
-                })));
+                    return CriarItem(item, confirmado, emissao.RequerUnidades.Value,
+                        teste || emissao.DestacarIbsCbs.HasValue);
+                })),
+                CriarIbsCbs(emissao.IbsCbs));
 
             using (var buffer = new MemoryStream())
             {
@@ -204,7 +219,38 @@ namespace RM.Cst.NfseGuarapuava.Data
                 Valor("valor_inss", emissao.ValorInss, obrigatorio: false),
                 Valor("valor_contribuicao_social", emissao.ValorCsll, obrigatorio: false),
                 Valor("valor_pis", emissao.ValorPis, obrigatorio: false),
-                Valor("valor_cofins", emissao.ValorCofins, obrigatorio: false));
+                Valor("valor_cofins", emissao.ValorCofins, obrigatorio: false),
+                emissao.IbsCbs == null ? null : new XElement("IBSCBS",
+                    new XElement("cLocalidadeIncid", CodigoExato("cLocalidadeIncid",
+                        emissao.IbsCbs.MunicipioIncidenciaIbge, 7))));
+        }
+
+        private static XElement CriarIbsCbs(IbsCbsIpm2203 dados)
+        {
+            if (dados == null)
+                return null;
+            if (!dados.ConsumidorFinal.HasValue)
+                throw new InvalidOperationException("Confirme o indicador de consumidor final para IBS/CBS.");
+
+            var indicador = CodigoExato("cIndOp", dados.IndicadorOperacao, 6);
+            if (indicador == "020101" || indicador == "020201" || indicador == "020301")
+                throw new InvalidOperationException("O indicador informado exige informações de imóvel ainda não suportadas.");
+
+            return new XElement("IBSCBS",
+                new XElement("finNFSe", "0"),
+                new XElement("indFinal", dados.ConsumidorFinal.Value ? "1" : "0"),
+                new XElement("cIndOp", indicador),
+                new XElement("valores", new XElement("trib", new XElement("gIBSCBS",
+                    new XElement("CST", CodigoExato("CST", dados.Cst, 3)),
+                    new XElement("cClassTrib", CodigoExato("cClassTrib", dados.ClassificacaoTributaria, 6))))));
+        }
+
+        private static string CodigoExato(string nome, string valor, int tamanho)
+        {
+            var codigo = Digitos(nome, valor, tamanho);
+            if (codigo.Length != tamanho)
+                throw new InvalidOperationException($"Informe {tamanho} dígitos para {nome}.");
+            return codigo;
         }
 
         private static XElement CriarTomador(Movimento2203 movimento, EmissaoIpm2203 emissao)
@@ -227,12 +273,15 @@ namespace RM.Cst.NfseGuarapuava.Data
                 OpcionalDigitos("cep", RemoverMascara(movimento.CepTomador), 8));
         }
 
-        private static XElement CriarItem(ItemMovimento2203 item, ItemEmissaoIpm2203 confirmado, bool requerUnidades)
+        private static XElement CriarItem(ItemMovimento2203 item, ItemEmissaoIpm2203 confirmado,
+            bool requerUnidades, bool layoutAtual)
         {
             if (!confirmado.TributaMunicipioPrestador.HasValue || !confirmado.SituacaoTributaria.HasValue)
                 throw new InvalidOperationException($"Confirme o município de tributação e a situação de ISS do item {item.Sequencia}.");
             if (!requerUnidades && !string.IsNullOrWhiteSpace(confirmado.CodigoUnidade))
                 throw new InvalidOperationException($"O item {item.Sequencia} tem unidade sem previsão na configuração da filial.");
+            if (confirmado.TributaMunicipioPrestador == true && confirmado.TributaMunicipioTomador == true)
+                throw new InvalidOperationException($"O item {item.Sequencia} tem dois municípios de tributação.");
 
             return new XElement("lista",
                 new XElement("tributa_municipio_prestador", confirmado.TributaMunicipioPrestador.Value ? "1" : "0"),
@@ -241,14 +290,19 @@ namespace RM.Cst.NfseGuarapuava.Data
                 requerUnidades ? Valor("unidade_quantidade", item.Quantidade) : null,
                 requerUnidades ? Valor("unidade_valor_unitario", item.ValorUnitario) : null,
                 new XElement("codigo_item_lista_servico", Digitos("codigo_item_lista_servico", confirmado.CodigoLc116, 9)),
-                new XElement("codigo_atividade", Digitos("codigo_atividade", confirmado.CodigoAtividade, 9)),
+                layoutAtual ? new XElement("codigo_nbs", CodigoExato("codigo_nbs", confirmado.CodigoNbs, 9)) : null,
+                layoutAtual ? OpcionalDigitos("codigo_atividade", confirmado.CodigoAtividade, 9)
+                    : new XElement("codigo_atividade", Digitos("codigo_atividade", confirmado.CodigoAtividade, 9)),
                 new XElement("descritivo", Texto("descritivo", item.DescricaoServico, 1000)),
                 Valor("aliquota_item_lista_servico", confirmado.AliquotaIss),
                 new XElement("situacao_tributaria", Digitos("situacao_tributaria",
                     confirmado.SituacaoTributaria.Value.ToString(CultureInfo.InvariantCulture), 4)),
                 Valor("valor_tributavel", confirmado.ValorTributavel),
                 Valor("valor_deducao", confirmado.ValorDeducao, obrigatorio: false),
-                Valor("valor_issrf", confirmado.ValorIssRetido, obrigatorio: false));
+                Valor("valor_issrf", confirmado.ValorIssRetido, obrigatorio: false),
+                confirmado.TributaMunicipioTomador.HasValue
+                    ? new XElement("tributa_municipio_tomador", confirmado.TributaMunicipioTomador.Value ? "S" : "N")
+                    : null);
         }
 
         private static XElement Valor(string nome, decimal? valor, bool obrigatorio = true)
