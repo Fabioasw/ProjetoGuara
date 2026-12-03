@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>7.3</LangVersion>
+    <RmNetPath Condition="'$(RmNetPath)' == ''">C:\totvs\CorporeRM\RM.Net</RmNetPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="RM.Lib">
+      <HintPath>$(RmNetPath)\RM.Lib.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="RM.Lib.Client">
+      <HintPath>$(RmNetPath)\RM.Lib.Client.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="RM.Lib.Client.Custom">
+      <HintPath>$(RmNetPath)\RM.Lib.Client.Custom.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="RM.Lib.WinForms">
+      <HintPath>$(RmNetPath)\RM.Lib.WinForms.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="DevExpress.Utils.v24.1">
+      <HintPath>$(RmNetPath)\DevExpress.Utils.v24.1.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="System.Data" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Windows.Forms" />
+    <ProjectReference Include="..\RM.Cst.NfseGuarapuava.Intf\RM.Cst.NfseGuarapuava.Intf.csproj" />
+  </ItemGroup>
+</Project>
