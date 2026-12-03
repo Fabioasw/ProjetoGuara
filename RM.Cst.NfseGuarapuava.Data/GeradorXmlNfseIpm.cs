@@ -14,6 +14,112 @@ namespace RM.Cst.NfseGuarapuava.Data
     {
         private static readonly CultureInfo CulturaIpm = CultureInfo.GetCultureInfo("pt-BR");
 
+        internal static string GerarRascunho(Movimento2203 movimento)
+        {
+            var tipoTomador = movimento.TipoTomadorRm?.Trim();
+            var previa = new XDocument(
+                new XComment(" PRÉVIA DE CONFERÊNCIA. IPM NTE 35/2021 v2.9, seção 4.1. "),
+                new XComment(" Elementos vazios indicam dados pendentes ou opcionais. Os grupos condicionais aparecem para inspeção. "),
+                new XElement("nfse",
+                    new XElement("nfse_teste", "1"),
+                    new XComment(" Pendente: identificador fiscal e regra de assinatura da filial. "),
+                    new XElement("identificador"),
+                    new XComment(" Bloco opcional. Confirmar se a filial usa RPS e quais dados devem ser informados. "),
+                    new XElement("rps",
+                        new XElement("nro_recibo_provisorio"),
+                        new XElement("serie_recibo_provisorio"),
+                        new XElement("data_emissao_recibo_provisorio"),
+                        new XElement("hora_emissao_recibo_provisorio")),
+                    new XComment(" Pedágio: somente para operações aplicáveis. "),
+                    new XElement("pedagio", new XElement("cod_equipamento_automatico")),
+                    new XElement("nf",
+                        new XComment(" Pendentes: série fiscal, origem do fato gerador, composição do total, descontos e retenções. "),
+                        new XElement("serie_nfse"),
+                        new XElement("data_fato_gerador"),
+                        new XElement("valor_total"),
+                        new XElement("valor_desconto"),
+                        new XElement("valor_ir"),
+                        new XElement("valor_inss"),
+                        new XElement("valor_contribuicao_social"),
+                        new XElement("valor_rps"),
+                        new XElement("valor_pis"),
+                        new XElement("valor_cofins"),
+                        new XElement("observacao")),
+                    new XElement("prestador",
+                        ValorPrevia("cpfcnpj", RemoverMascara(movimento.DocumentoPrestador)),
+                        new XComment(" Pendente: código TOM do município do prestador. "),
+                        new XElement("cidade")),
+                    new XElement("tomador",
+                        new XElement("endereco_informado"),
+                        ValorPrevia("tipo", tipoTomador == "F" || tipoTomador == "J" ? tipoTomador : null),
+                        new XComment(" Os três campos seguintes são reservados ao tomador estrangeiro. "),
+                        new XElement("identificador"),
+                        new XElement("estado"),
+                        new XElement("pais"),
+                        ValorPrevia("cpfcnpj", RemoverMascara(movimento.DocumentoTomador)),
+                        new XElement("ie"),
+                        ValorPrevia("nome_razao_social", movimento.NomeTomador),
+                        new XElement("sobrenome_nome_fantasia"),
+                        ValorPrevia("logradouro", movimento.LogradouroTomador),
+                        new XElement("email"),
+                        ValorPrevia("numero_residencia", movimento.NumeroEnderecoTomador),
+                        new XElement("complemento"),
+                        new XElement("ponto_referencia"),
+                        ValorPrevia("bairro", movimento.BairroTomador),
+                        new XComment(" Pendente: código TOM do município do tomador. "),
+                        new XElement("cidade"),
+                        ValorPrevia("cep", RemoverMascara(movimento.CepTomador)),
+                        new XElement("ddd_fone_comercial"),
+                        new XElement("fone_comercial"),
+                        new XElement("ddd_fone_residencial"),
+                        new XElement("fone_residencial"),
+                        new XElement("ddd_fax"),
+                        new XElement("fone_fax")),
+                    new XElement("itens",
+                        movimento.Itens.OrderBy(item => item.Sequencia).DefaultIfEmpty().Select(CriarItemPrevia)),
+                    new XElement("genericos", new XElement("linha", new XElement("titulo"), new XElement("descricao"))),
+                    new XElement("produtos", new XElement("descricao"), new XElement("valor")),
+                    new XElement("forma_pagamento",
+                        new XElement("tipo_pagamento"),
+                        new XElement("parcelas",
+                            new XElement("parcela", new XElement("numero"), new XElement("valor"),
+                                new XElement("data_vencimento"))))));
+            return "<?xml version=\"1.0\" encoding=\"utf-8\"?>" + Environment.NewLine + previa;
+        }
+
+        private static XElement CriarItemPrevia(ItemMovimento2203 item) =>
+            new XElement("lista",
+                new XComment(" Pendentes: município de tributação, local da prestação e códigos de serviço. "),
+                new XElement("tributa_municipio_prestador"),
+                new XElement("codigo_local_prestacao_servico"),
+                new XComment(" Quantidade e preço vêm do RM. Confirmar se a filial usa unidades e qual é o código IPM. "),
+                new XElement("unidade_codigo"),
+                ValorPrevia("unidade_quantidade", FormatarDecimal(item?.Quantidade)),
+                ValorPrevia("unidade_valor_unitario", FormatarDecimal(item?.ValorUnitario)),
+                new XElement("codigo_item_lista_servico"),
+                new XElement("codigo_atividade"),
+                ValorPrevia("descritivo", item?.DescricaoServico),
+                new XComment(" Pendentes: enquadramento, alíquota, base, dedução e ISS retido conforme a regra fiscal IPM. "),
+                new XElement("aliquota_item_lista_servico"),
+                new XElement("situacao_tributaria"),
+                new XElement("valor_tributavel"),
+                new XElement("valor_deducao"),
+                new XElement("valor_issrf"),
+                new XComment(" CNO e profissionais dependem da atividade e do enquadramento da operação. "),
+                new XElement("cno"),
+                new XElement("profissionais",
+                    new XElement("profissional", new XElement("cnpj"), new XElement("razao_social"),
+                        new XElement("valor_servico"))));
+
+        private static XElement ValorPrevia(string nome, string valor)
+        {
+            if (string.IsNullOrWhiteSpace(valor))
+                return new XElement(nome);
+
+            try { return new XElement(nome, XmlConvert.VerifyXmlChars(valor.Trim())); }
+            catch (XmlException) { return new XElement(nome); }
+        }
+
         public static MovimentoFiscal Preparar(Movimento2203 movimento, EmissaoIpm2203 emissao)
         {
             if (emissao?.MapeamentoConfirmado != true)
@@ -152,11 +258,14 @@ namespace RM.Cst.NfseGuarapuava.Data
             if (!valor.HasValue || valor.Value < 0)
                 throw new InvalidOperationException($"Confirme o campo fiscal {nome}.");
 
-            var texto = valor.Value.ToString("0.00##########################", CulturaIpm);
+            var texto = FormatarDecimal(valor.Value);
             if (texto.Length > 15)
                 throw new InvalidOperationException($"O valor de {nome} excede o tamanho aceito pela IPM.");
             return new XElement(nome, texto);
         }
+
+        private static string FormatarDecimal(decimal? valor) =>
+            valor?.ToString("0.00##########################", CulturaIpm);
 
         private static XElement OpcionalTexto(string nome, string valor, int limite) =>
             string.IsNullOrWhiteSpace(valor) ? null : new XElement(nome, Texto(nome, valor, limite));

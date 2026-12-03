@@ -37,6 +37,8 @@ namespace RM.Cst.NfseGuarapuava.Intf
         public decimal? DeducaoMaterial { get; set; }
         public decimal? DeducaoSubempreitada { get; set; }
         public decimal? OutrasDeducoes { get; set; }
+        public string StatusFiscalRm { get; set; }
+        public string NumeroNfse { get; set; }
         public IReadOnlyList<ItemMovimento2203> Itens { get; set; }
         public IReadOnlyList<TributoMovimento2203> Tributos { get; set; }
         public IReadOnlyList<CodigoServico2203> CodigosServico { get; set; }

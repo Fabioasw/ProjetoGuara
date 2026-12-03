@@ -78,15 +78,18 @@ namespace RM.Cst.NfseGuarapuava.Form
             ClientSize = new Size(1160, 760);
 
             ConfigurarGrades();
-            var raiz = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = Fundo, RowCount = 4, ColumnCount = 1, Margin = Padding.Empty };
+            var raiz = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = Fundo, RowCount = 5, ColumnCount = 1, Margin = Padding.Empty };
             raiz.RowStyles.Add(new RowStyle(SizeType.Absolute, 90));
             raiz.RowStyles.Add(new RowStyle(SizeType.Absolute, 62));
+            raiz.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
             raiz.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             raiz.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
             raiz.Controls.Add(CriarCabecalho(), 0, 0);
             raiz.Controls.Add(CriarFiltros(), 0, 1);
-            raiz.Controls.Add(CriarAreaConsulta(), 0, 2);
-            raiz.Controls.Add(CriarRodape(), 0, 3);
+            status.Margin = new Padding(20, 0, 20, 0);
+            raiz.Controls.Add(status, 0, 2);
+            raiz.Controls.Add(CriarAreaConsulta(), 0, 3);
+            raiz.Controls.Add(CriarRodape(), 0, 4);
             Controls.Add(raiz);
             raiz.BringToFront();
 
@@ -133,7 +136,7 @@ namespace RM.Cst.NfseGuarapuava.Form
             var titulo = Rotulo("NFS-e de Guarapuava", Color.White);
             titulo.Font = new Font("Segoe UI", 19, FontStyle.Regular);
             cabecalho.Controls.Add(titulo, 0, 0);
-            cabecalho.Controls.Add(Rotulo("Fila de pendências dos movimentos 2.2.03", Color.White), 0, 1);
+            cabecalho.Controls.Add(Rotulo("Movimentos 2.2.03 da filial, incluindo processados", Color.White), 0, 1);
             filial.TextAlign = ContentAlignment.MiddleRight;
             cabecalho.Controls.Add(filial, 1, 0);
             return cabecalho;
@@ -198,7 +201,6 @@ namespace RM.Cst.NfseGuarapuava.Form
             var fechar = Botao("Fechar");
             fechar.Click += (_, __) => Close();
             rodape.Controls.Add(fechar, 0, 0);
-            rodape.Controls.Add(status, 1, 0);
             rodape.Controls.Add(contador, 2, 0);
             var acoes = LinhaBotoes();
             acoes.Controls.Add(verXml);
@@ -270,7 +272,8 @@ namespace RM.Cst.NfseGuarapuava.Form
             finally { aplicandoFiltro = false; }
             contador.Text = $"{filtrado.Rows.Count} de {pendencias.Rows.Count} movimentos";
             status.Text = periodoInvalido ? "A data inicial é posterior à data final." :
-                filtrado.Rows.Count == 0 ? "Nenhuma pendência para os filtros atuais." : string.Empty;
+                filtrado.Rows.Count == 0 ? "Nenhum movimento para os filtros atuais." :
+                pendencias.Rows.Count == PendenciasNfse.LimiteDaFila ? "Consulta limitada aos 500 movimentos mais recentes da filial." : string.Empty;
             LimparDetalhes();
             AtualizarAcoes();
         }
@@ -288,17 +291,26 @@ namespace RM.Cst.NfseGuarapuava.Form
                 var contexto = RMSSession.Context ?? throw new InvalidOperationException("Sessão indisponível.");
                 DiagnosticoPendencias.Registrar(gerarPrevia ? "XML: solicitando prévia." : "Movimento: iniciando consulta.");
                 var dados = await Task.Run(() => RMSBroker.ExecuteOnServer<IRMSDataServer, DataSet>(
-                    PendenciasNfse.DataServer, servidor => servidor.ReadRecord(contexto, chave, gerarPrevia)));
+                    PendenciasNfse.DataServer, servidor => servidor.ReadRecord(contexto, chave, null)));
                 if (IsDisposed || Disposing)
                     return;
                 movimento.DataSource = dados.Tables[PendenciasNfse.Movimento];
                 itens.DataSource = dados.Tables[PendenciasNfse.Itens];
                 tributos.DataSource = dados.Tables[PendenciasNfse.Tributos];
                 codigos.DataSource = dados.Tables[PendenciasNfse.CodigosServico];
-                var detalhesXml = dados.Tables[PendenciasNfse.Xml];
+                abas.TabPages[1].Text = $"Itens ({dados.Tables[PendenciasNfse.Itens].Rows.Count})";
+                abas.TabPages[2].Text = $"Tributos ({dados.Tables[PendenciasNfse.Tributos].Rows.Count})";
+                abas.TabPages[3].Text = $"Códigos de serviço ({dados.Tables[PendenciasNfse.CodigosServico].Rows.Count})";
+                var detalhesXml = dados.Tables[gerarPrevia ? PendenciasNfse.XmlPrevia : PendenciasNfse.Xml];
                 var registro = detalhesXml != null && detalhesXml.Rows.Count > 0 ? detalhesXml.Rows[0] : null;
-                mensagemXml.Text = registro == null ? "XML indisponível para este movimento." : Convert.ToString(registro["Mensagem"]);
+                mensagemXml.Text = registro == null
+                    ? "XML indisponível. Confira se o cliente e o RM Host usam a mesma versão."
+                    : Convert.ToString(registro["Mensagem"]);
                 xml.Text = registro == null ? string.Empty : Convert.ToString(registro["Conteudo"]);
+                xml.SelectionStart = 0;
+                xml.ScrollToCaret();
+                if (gerarPrevia)
+                    DiagnosticoPendencias.Registrar(xml.TextLength > 0 ? "XML: prévia exibida." : "XML: prévia ausente no retorno do RM Host.");
                 selecao.Text = $"Movimento {chave[1]}  ·  {linha["Tomador"]}";
                 AlterarOcupado(false, string.Empty);
             }
@@ -315,6 +327,9 @@ namespace RM.Cst.NfseGuarapuava.Form
         private void LimparDetalhes()
         {
             movimento.DataSource = itens.DataSource = tributos.DataSource = codigos.DataSource = null;
+            abas.TabPages[1].Text = "Itens";
+            abas.TabPages[2].Text = "Tributos";
+            abas.TabPages[3].Text = "Códigos de serviço";
             xml.Clear();
             selecao.Text = "Abra um movimento para consultar os detalhes.";
             mensagemXml.Text = "Selecione um movimento para consultar o XML.";

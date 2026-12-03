@@ -14,6 +14,10 @@
       <HintPath>$(RmNetPath)\RM.Lib.Server.dll</HintPath>
       <Private>false</Private>
     </Reference>
+    <Reference Include="RM.Lib.Data">
+      <HintPath>$(RmNetPath)\RM.Lib.Data.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
     <Reference Include="System.Data" />
     <Reference Include="System.Configuration" />
     <Reference Include="System.Net.Http" />
